@@ -59,7 +59,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if err := a.manager.Start(r.Context()); err != nil {
+	if err := a.manager.Start(); err != nil {
 		http.Error(w, "failed to start zsnes: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

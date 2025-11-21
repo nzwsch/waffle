@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"sync"
@@ -33,17 +32,17 @@ func NewZSNESManager(cfg ZSNESConfig) *ZSNESManager {
 	return &ZSNESManager{cfg: cfg}
 }
 
-// Start: すでに動いていたら何もしない / エラーにするかは好み
-func (m *ZSNESManager) Start(ctx context.Context) error {
+// Start: ctx をやめて、独立して動かす
+func (m *ZSNESManager) Start() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// すでに動いているなら何もしない
 	if m.cmd != nil && m.cmd.Process != nil && m.cmd.ProcessState == nil {
-		// すでに動いている
 		return nil
 	}
 
-	cmd := exec.CommandContext(ctx, m.cfg.Cmd, m.cfg.Args...)
+	cmd := exec.Command(m.cfg.Cmd, m.cfg.Args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
@@ -55,7 +54,7 @@ func (m *ZSNESManager) Start(ctx context.Context) error {
 	m.startedAt = &now
 	m.exitErr = nil
 
-	// 非同期で Wait
+	// 終了待ち
 	go func() {
 		err := cmd.Wait()
 		m.mu.Lock()
