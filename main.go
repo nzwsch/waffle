@@ -1,0 +1,83 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"log"
+	"net/http"
+)
+
+type App struct {
+	manager *ZSNESManager
+	monitor Monitor
+}
+
+func main() {
+	port := flag.String("port", "8080", "HTTP listen port")
+	zsnesPath := flag.String("zsnes-path", "/usr/bin/zsnes", "Path to zsnes executable")
+	flag.Parse()
+
+	manager := NewZSNESManager(*zsnesPath)
+	monitor := NewMockMonitor()
+	app := &App{
+		manager: manager,
+		monitor: monitor,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/zsnes/start", app.handleStart)
+	mux.HandleFunc("/zsnes/stop", app.handleStop)
+	mux.HandleFunc("/zsnes/status", app.handleStatus)
+	mux.HandleFunc("/metrics", app.handleMetrics)
+
+	addr := ":" + *port
+	log.Printf("waffle (zsnes monitor) listening on %s", addr)
+	if err := http.ListenAndServe(addr, mux); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := a.manager.Start(r.Context()); err != nil {
+		http.Error(w, "failed to start zsnes: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *App) handleStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := a.manager.Stop(); err != nil {
+		http.Error(w, "failed to stop zsnes: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
+	status := a.manager.Status()
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (a *App) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	// 現状はモックとして「最新1件」だけ返す
+	m, err := a.monitor.Current()
+	if err != nil {
+		http.Error(w, "failed to get metrics: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
