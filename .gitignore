@@ -1,4 +1,5 @@
 /waffle
+/poll_metrics.sh
 /start.sh
 /status.sh
 /stop.sh
