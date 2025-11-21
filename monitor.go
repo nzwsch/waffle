@@ -15,7 +15,7 @@ type Metrics struct {
 
 // まずはインターフェイスだけ定義
 type Monitor interface {
-	Current() (Metrics, error)
+	Current(pid int) (Metrics, error)
 	// 将来的に時系列取得など:
 	// History(since time.Time, limit int) ([]Metrics, error)
 }
@@ -27,7 +27,7 @@ func NewMockMonitor() *MockMonitor {
 	return &MockMonitor{}
 }
 
-func (m *MockMonitor) Current() (Metrics, error) {
+func (m *MockMonitor) Current(pid int) (Metrics, error) {
 	return Metrics{
 		Timestamp:  time.Now(),
 		CPUPercent: 10.0,      // ダミー

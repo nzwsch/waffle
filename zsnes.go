@@ -16,16 +16,21 @@ type ZSNESStatus struct {
 	ExitErr   string     `json:"exit_err,omitempty"`
 }
 
+type ZSNESConfig struct {
+	Cmd  string   // "zsnes" 直叩き or "flatpak"
+	Args []string // flatpak run の引数など
+}
+
 type ZSNESManager struct {
 	mu        sync.Mutex
-	path      string
+	cfg       ZSNESConfig
 	cmd       *exec.Cmd
 	startedAt *time.Time
 	exitErr   error
 }
 
-func NewZSNESManager(path string) *ZSNESManager {
-	return &ZSNESManager{path: path}
+func NewZSNESManager(cfg ZSNESConfig) *ZSNESManager {
+	return &ZSNESManager{cfg: cfg}
 }
 
 // Start: すでに動いていたら何もしない / エラーにするかは好み
@@ -33,15 +38,12 @@ func (m *ZSNESManager) Start(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.cmd != nil && m.cmd.Process != nil {
+	if m.cmd != nil && m.cmd.Process != nil && m.cmd.ProcessState == nil {
 		// すでに動いている
-		if m.isRunningLocked() {
-			return nil
-		}
+		return nil
 	}
 
-	cmd := exec.CommandContext(ctx, m.path)
-	// 必要なら Display や ROM パスの指定をここに追加
+	cmd := exec.CommandContext(ctx, m.cfg.Cmd, m.cfg.Args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 

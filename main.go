@@ -15,9 +15,26 @@ type App struct {
 func main() {
 	port := flag.String("port", "8080", "HTTP listen port")
 	zsnesPath := flag.String("zsnes-path", "/usr/bin/zsnes", "Path to zsnes executable")
+	useFlatpak := flag.Bool("use-flatpak", false, "Use flatpak to run ZSNES")
 	flag.Parse()
 
-	manager := NewZSNESManager(*zsnesPath)
+	var cfg ZSNESConfig
+
+	if *useFlatpak {
+		log.Println("Launching ZSNES via flatpak")
+		cfg = ZSNESConfig{
+			Cmd:  "flatpak",
+			Args: []string{"run", "io.github.xyproto.zsnes"},
+		}
+	} else {
+		log.Printf("Launching native ZSNES: %s\n", *zsnesPath)
+		cfg = ZSNESConfig{
+			Cmd:  *zsnesPath,
+			Args: []string{},
+		}
+	}
+
+	manager := NewZSNESManager(cfg)
 	monitor := NewMockMonitor()
 	app := &App{
 		manager: manager,
@@ -67,8 +84,13 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	// 現状はモックとして「最新1件」だけ返す
-	m, err := a.monitor.Current()
+	status := a.manager.Status()
+	if !status.Running || status.PID == 0 {
+		http.Error(w, "zsnes not running", http.StatusBadRequest)
+		return
+	}
+
+	m, err := a.monitor.Current(status.PID)
 	if err != nil {
 		http.Error(w, "failed to get metrics: "+err.Error(), http.StatusInternalServerError)
 		return
