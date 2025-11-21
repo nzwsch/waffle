@@ -11,10 +11,12 @@ import (
 )
 
 type ZSNESStatus struct {
-	Running   bool       `json:"running"`
-	PID       int        `json:"pid"`
-	StartedAt *time.Time `json:"started_at,omitempty"`
-	ExitErr   string     `json:"exit_err,omitempty"`
+	Running    bool       `json:"running"`
+	PID        int        `json:"pid"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	ExitErr    string     `json:"exit_err,omitempty"`
+	StartCount int64      `json:"start_count"`
+	StopCount  int64      `json:"stop_count"`
 }
 
 type ZSNESConfig struct {
@@ -25,11 +27,13 @@ type ZSNESConfig struct {
 }
 
 type ZSNESManager struct {
-	mu        sync.Mutex
-	cfg       ZSNESConfig
-	cmd       *exec.Cmd
-	startedAt *time.Time
-	exitErr   error
+	mu         sync.Mutex
+	cfg        ZSNESConfig
+	cmd        *exec.Cmd
+	startedAt  *time.Time
+	exitErr    error
+	startCount int64
+	stopCount  int64
 }
 
 func NewZSNESManager(cfg ZSNESConfig) *ZSNESManager {
@@ -53,10 +57,12 @@ func (m *ZSNESManager) Start() error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+
 	now := time.Now()
 	m.cmd = cmd
 	m.startedAt = &now
 	m.exitErr = nil
+	m.startCount++
 
 	go func() {
 		err := cmd.Wait()
@@ -80,12 +86,9 @@ func (m *ZSNESManager) Stop() error {
 	if m.cfg.UseFlatpak && m.cfg.FlatpakAppID != "" {
 		// flatpak モード: flatpak kill を使う
 		killCmd := exec.Command("flatpak", "kill", m.cfg.FlatpakAppID)
-		killCmd.Stdout = os.Stdout
-		killCmd.Stderr = os.Stderr
 
-		if err := killCmd.Run(); err != nil {
-			// flatpak kill 自体が失敗したらエラー扱い
-			return fmt.Errorf("flatpak kill failed: %w", err)
+		if out, err := killCmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("flatpak kill failed: %w (output=%s)", err, string(out))
 		}
 	} else {
 		// ネイティブ版: プロセスに SIGTERM
@@ -93,6 +96,8 @@ func (m *ZSNESManager) Stop() error {
 			return fmt.Errorf("failed to send SIGTERM: %w", err)
 		}
 	}
+
+	m.stopCount++ // ★ 停止回数インクリメント
 
 	// ZSNES / flatpak run の終了を待つ（Soft timeout 付きでもよいが、まずは素直に Wait）
 	if m.cmd.ProcessState == nil {
@@ -127,19 +132,14 @@ func (m *ZSNESManager) Stop() error {
 	return nil
 }
 
-func (m *ZSNESManager) isRunningLocked() bool {
-	if m.cmd == nil || m.cmd.Process == nil {
-		return false
-	}
-	// ProcessState が nil の間はまだ生きている
-	return m.cmd.ProcessState == nil
-}
-
 func (m *ZSNESManager) Status() ZSNESStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	st := ZSNESStatus{}
+	st := ZSNESStatus{
+		StartCount: m.startCount,
+		StopCount:  m.stopCount,
+	}
 	if m.cmd != nil && m.cmd.Process != nil {
 		st.PID = m.cmd.Process.Pid
 		st.Running = m.cmd.ProcessState == nil

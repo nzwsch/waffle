@@ -38,7 +38,7 @@ func main() {
 	}
 
 	manager := NewZSNESManager(cfg)
-	monitor := NewMockMonitor()
+	monitor := NewProcMonitor()
 	app := &App{
 		manager: manager,
 		monitor: monitor,
