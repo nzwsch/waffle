@@ -17,10 +17,10 @@ type Metrics struct {
 	Timestamp  time.Time `json:"timestamp"`
 	PID        int       `json:"pid"`
 	CPUPercent float64   `json:"cpu_percent"`
-	RSSBytes   int64     `json:"rss_bytes"`
-	VSZBytes   int64     `json:"vsz_bytes"`
+	RSSBytes   uint64    `json:"rss_bytes"`
+	VSZBytes   uint64    `json:"vsz_bytes"`
 	Threads    int       `json:"threads"`
-	FPS        float64   `json:"fps"` // いまは 0 固定
+	FPS        float64   `json:"fps"`
 }
 
 // Monitor インターフェイス: PID を指定してメトリクスを取得
@@ -119,12 +119,9 @@ func readSystemCPUTicks() (uint64, error) {
 
 // /proc/<pid>/stat の内容から utime+stime, rssBytes, vszBytes, threads を取り出す
 // 参考: man 5 proc の /proc/[pid]/stat
-func parseProcStat(content []byte) (procTicks uint64, rssBytes int64, vszBytes int64, threads int, err error) {
+func parseProcStat(content []byte) (procTicks uint64, rssBytes uint64, vszBytes uint64, threads int, err error) {
 	s := string(content)
 
-	// comm (2番目のフィールド) が () を含むので、その部分を一旦外す
-	// 例: "1234 (zsnes) R 1 2 3 ..."
-	// 最初の "(" と最後の ")" を見つけて、その外側を分解する
 	lparen := strings.IndexByte(s, '(')
 	rparen := strings.LastIndexByte(s, ')')
 	if lparen == -1 || rparen == -1 || rparen <= lparen {
@@ -134,35 +131,21 @@ func parseProcStat(content []byte) (procTicks uint64, rssBytes int64, vszBytes i
 	before := strings.TrimSpace(s[:lparen])
 	after := strings.TrimSpace(s[rparen+1:])
 
-	// before: pid
-	// after: state ppid ... utime stime ...
 	beforeFields := strings.Fields(before)
 	afterFields := strings.Fields(after)
 
 	if len(beforeFields) < 1 {
 		return 0, 0, 0, 0, fmt.Errorf("unexpected stat format (beforeFields)")
 	}
-	// 安全のためフィールド数チェック（最低でも 22〜24 は欲しい）
-	if len(afterFields) < 22 {
+	if len(afterFields) < 24 {
 		return 0, 0, 0, 0, fmt.Errorf("unexpected stat format (afterFields too short)")
 	}
 
-	// afterFields のインデックス（0始まり）:
-	//  0: state
-	//  1: ppid
-	//  ...
-	// 13: utime  (フィールド14)
-	// 14: stime  (フィールド15)
-	// 19: num_threads (フィールド20)
-	// 21: starttime (フィールド22)
-	// 22: vsize (フィールド23)
-	// 23: rss   (フィールド24)
-
-	utimeStr := afterFields[13]
-	stimeStr := afterFields[14]
-	threadsStr := afterFields[19]
-	vsizeStr := afterFields[22]
-	rssStr := afterFields[23]
+	utimeStr := afterFields[13]   // フィールド14
+	stimeStr := afterFields[14]   // フィールド15
+	threadsStr := afterFields[19] // フィールド20
+	vsizeStr := afterFields[22]   // フィールド23
+	rssStr := afterFields[23]     // フィールド24
 
 	utime, err := strconv.ParseUint(utimeStr, 10, 64)
 	if err != nil {
@@ -180,20 +163,23 @@ func parseProcStat(content []byte) (procTicks uint64, rssBytes int64, vszBytes i
 	}
 	threads = int(threads64)
 
-	// vsize はバイト単位
-	vsize, err := strconv.ParseInt(vsizeStr, 10, 64)
+	// vsize（バイト）。MaxUint64 みたいな異常値は 0 扱いにする
+	vsizeU, err := strconv.ParseUint(vsizeStr, 10, 64)
 	if err != nil {
 		return 0, 0, 0, 0, fmt.Errorf("parse vsize: %w", err)
 	}
-	vszBytes = vsize
+	if vsizeU == ^uint64(0) { // math.MaxUint64 と同じ
+		vsizeU = 0
+	}
+	vszBytes = vsizeU
 
-	// rss は「ページ数」なので、ページサイズと掛ける
-	rssPages, err := strconv.ParseInt(rssStr, 10, 64)
+	// rss はページ数なので、ページサイズを掛ける
+	rssPagesU, err := strconv.ParseUint(rssStr, 10, 64)
 	if err != nil {
 		return 0, 0, 0, 0, fmt.Errorf("parse rss: %w", err)
 	}
-	pageSize := int64(os.Getpagesize())
-	rssBytes = rssPages * pageSize
+	pageSize := uint64(os.Getpagesize())
+	rssBytes = rssPagesU * pageSize
 
 	return procTicks, rssBytes, vszBytes, threads, nil
 }
