@@ -23,14 +23,17 @@ func main() {
 	if *useFlatpak {
 		log.Println("Launching ZSNES via flatpak")
 		cfg = ZSNESConfig{
-			Cmd:  "flatpak",
-			Args: []string{"run", "io.github.xyproto.zsnes"},
+			Cmd:          "flatpak",
+			Args:         []string{"run", "io.github.xyproto.zsnes"},
+			UseFlatpak:   true,
+			FlatpakAppID: "io.github.xyproto.zsnes",
 		}
 	} else {
 		log.Printf("Launching native ZSNES: %s\n", *zsnesPath)
 		cfg = ZSNESConfig{
-			Cmd:  *zsnesPath,
-			Args: []string{},
+			Cmd:        *zsnesPath,
+			Args:       []string{},
+			UseFlatpak: false,
 		}
 	}
 
