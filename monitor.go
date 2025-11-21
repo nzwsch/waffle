@@ -20,7 +20,6 @@ type Metrics struct {
 	RSSBytes   uint64    `json:"rss_bytes"`
 	VSZBytes   uint64    `json:"vsz_bytes"`
 	Threads    int       `json:"threads"`
-	FPS        float64   `json:"fps"`
 }
 
 // Monitor インターフェイス: PID を指定してメトリクスを取得
@@ -79,7 +78,6 @@ func (m *ProcMonitor) Current(pid int) (Metrics, error) {
 		RSSBytes:   rssBytes,
 		VSZBytes:   vszBytes,
 		Threads:    threads,
-		FPS:        0.0, // 現状は計測手段がないので 0
 	}
 
 	return metrics, nil
@@ -137,15 +135,26 @@ func parseProcStat(content []byte) (procTicks uint64, rssBytes uint64, vszBytes 
 	if len(beforeFields) < 1 {
 		return 0, 0, 0, 0, fmt.Errorf("unexpected stat format (beforeFields)")
 	}
-	if len(afterFields) < 24 {
+	// rss まで見るので最低 22 要る（index 0〜21）
+	if len(afterFields) < 22 {
 		return 0, 0, 0, 0, fmt.Errorf("unexpected stat format (afterFields too short)")
 	}
 
-	utimeStr := afterFields[13]   // フィールド14
-	stimeStr := afterFields[14]   // フィールド15
-	threadsStr := afterFields[19] // フィールド20
-	vsizeStr := afterFields[22]   // フィールド23
-	rssStr := afterFields[23]     // フィールド24
+	// afterFields の index → /proc/[pid]/stat のフィールド
+	//  0: state         (3)
+	//  1: ppid          (4)
+	//  ...
+	// 11: utime         (14)
+	// 12: stime         (15)
+	// 17: num_threads   (20)
+	// 20: vsize         (23)
+	// 21: rss           (24)
+
+	utimeStr := afterFields[11]
+	stimeStr := afterFields[12]
+	threadsStr := afterFields[17]
+	vsizeStr := afterFields[20]
+	rssStr := afterFields[21]
 
 	utime, err := strconv.ParseUint(utimeStr, 10, 64)
 	if err != nil {
@@ -163,17 +172,17 @@ func parseProcStat(content []byte) (procTicks uint64, rssBytes uint64, vszBytes 
 	}
 	threads = int(threads64)
 
-	// vsize（バイト）。MaxUint64 みたいな異常値は 0 扱いにする
+	// vsize（バイト）。MaxUint64 なら「測定不能」とみなして 0 に丸める
 	vsizeU, err := strconv.ParseUint(vsizeStr, 10, 64)
 	if err != nil {
 		return 0, 0, 0, 0, fmt.Errorf("parse vsize: %w", err)
 	}
-	if vsizeU == ^uint64(0) { // math.MaxUint64 と同じ
+	if vsizeU == ^uint64(0) { // math.MaxUint64
 		vsizeU = 0
 	}
 	vszBytes = vsizeU
 
-	// rss はページ数なので、ページサイズを掛ける
+	// rss はページ数なのでページサイズを掛ける
 	rssPagesU, err := strconv.ParseUint(rssStr, 10, 64)
 	if err != nil {
 		return 0, 0, 0, 0, fmt.Errorf("parse rss: %w", err)
